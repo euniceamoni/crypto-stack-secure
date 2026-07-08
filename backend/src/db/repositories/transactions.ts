@@ -98,23 +98,39 @@ export class TransactionsRepo {
     return rows.map(toStored);
   }
 
-  /** Has this account ever transacted with this counterparty before? */
-  async hasSeenCounterparty(account: string, counterparty: string): Promise<boolean> {
+  /**
+   * Has this account ever transacted with this counterparty before?
+   * Pass `excludeOpId` to ignore the transaction being scored, so the
+   * answer is stable whether or not that tx is already persisted.
+   */
+  async hasSeenCounterparty(
+    account: string,
+    counterparty: string,
+    excludeOpId?: string,
+  ): Promise<boolean> {
     const { rowCount } = await this.pool.query(
-      'SELECT 1 FROM counterparties WHERE account = $1 AND counterparty = $2',
-      [account, counterparty],
+      `SELECT 1 FROM transactions
+       WHERE account = $1 AND counterparty = $2 AND op_id IS DISTINCT FROM $3
+       LIMIT 1`,
+      [account, counterparty, excludeOpId ?? null],
     );
     return rowCount === 1;
   }
 
   /** Number of transactions for the account in the window ending at `at`. */
-  async countInWindow(account: string, at: Date, windowSeconds: number): Promise<number> {
+  async countInWindow(
+    account: string,
+    at: Date,
+    windowSeconds: number,
+    excludeOpId?: string,
+  ): Promise<number> {
     const { rows } = await this.pool.query<{ n: string }>(
       `SELECT count(*)::text AS n FROM transactions
        WHERE account = $1
          AND occurred_at > $2::timestamptz - make_interval(secs => $3)
-         AND occurred_at <= $2`,
-      [account, at, windowSeconds],
+         AND occurred_at <= $2
+         AND op_id IS DISTINCT FROM $4`,
+      [account, at, windowSeconds, excludeOpId ?? null],
     );
     return Number(rows[0]?.n ?? 0);
   }
@@ -126,6 +142,7 @@ export class TransactionsRepo {
     windowSeconds: number,
     threshold: string,
     marginRatio: number,
+    excludeOpId?: string,
   ): Promise<number> {
     const { rows } = await this.pool.query<{ n: string }>(
       `SELECT count(*)::text AS n FROM transactions
@@ -133,14 +150,15 @@ export class TransactionsRepo {
          AND occurred_at > $2::timestamptz - make_interval(secs => $3)
          AND occurred_at <= $2
          AND amount >= $4::numeric * (1 - $5::numeric)
-         AND amount < $4::numeric`,
-      [account, at, windowSeconds, threshold, marginRatio],
+         AND amount < $4::numeric
+         AND op_id IS DISTINCT FROM $6`,
+      [account, at, windowSeconds, threshold, marginRatio, excludeOpId ?? null],
     );
     return Number(rows[0]?.n ?? 0);
   }
 
   /** Historical amount statistics for size-anomaly detection. */
-  async amountStats(account: string): Promise<AmountStats> {
+  async amountStats(account: string, excludeOpId?: string): Promise<AmountStats> {
     const { rows } = await this.pool.query<{
       count: string;
       avg: string | null;
@@ -149,8 +167,8 @@ export class TransactionsRepo {
       `SELECT count(*)::text AS count,
               avg(amount)::text AS avg,
               percentile_cont(0.95) WITHIN GROUP (ORDER BY amount)::text AS p95
-       FROM transactions WHERE account = $1`,
-      [account],
+       FROM transactions WHERE account = $1 AND op_id IS DISTINCT FROM $2`,
+      [account, excludeOpId ?? null],
     );
     const row = rows[0];
     return {
