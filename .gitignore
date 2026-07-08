@@ -1,0 +1,28 @@
+# Rust (Cargo.lock is committed for the contract workspace)
+target/
+
+# Node
+node_modules/
+dist/
+.next/
+*.tsbuildinfo
+
+# Env & secrets — never commit keys
+.env
+.env.*
+!.env.example
+*.secret
+identity/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+
+# Build artifacts
+*.wasm
+!contracts/fixtures/*.wasm
+
+# Logs
+*.log
+coverage/
