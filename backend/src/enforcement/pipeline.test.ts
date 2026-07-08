@@ -26,10 +26,14 @@ const scoringRule = (score: number): Rule => ({
   evaluate: () => ({ rule: 'fixed', score, detail: 'test' }),
 });
 
-function makeDeps(score: number) {
+function makeDeps(score: number, automationLevel: 'manual' | 'notify' = 'manual') {
   const flags = { create: vi.fn().mockResolvedValue({ id: 7, tier: 'high' }) };
   const audit = { record: vi.fn().mockResolvedValue(undefined) };
   const notifier = { notify: vi.fn().mockResolvedValue(undefined) };
+  const accounts = {
+    get: vi.fn().mockResolvedValue({ address: ALICE, automationLevel }),
+  };
+  const enforcement = { autoFreeze: vi.fn().mockResolvedValue('auto-tx-hash') };
   const contextBuilder = {
     build: vi.fn().mockResolvedValue({} as RuleContext),
   };
@@ -38,9 +42,11 @@ function makeDeps(score: number) {
     engine: new RiskEngine([scoringRule(score)]),
     flags: flags as never,
     audit: audit as never,
+    accounts: accounts as never,
+    enforcement,
     notifier,
   });
-  return { pipeline, flags, audit, notifier };
+  return { pipeline, flags, audit, notifier, accounts, enforcement };
 }
 
 describe('TransactionPipeline', () => {
@@ -74,8 +80,8 @@ describe('TransactionPipeline', () => {
     );
   });
 
-  test('high tier: creates pending review flag and alerts — never auto-freezes', async () => {
-    const { pipeline, flags, notifier, audit } = makeDeps(90);
+  test('high tier on a manual account: pending flag, never auto-freezes', async () => {
+    const { pipeline, flags, notifier, enforcement, audit } = makeDeps(90, 'manual');
 
     await pipeline.process(tx());
 
@@ -84,11 +90,46 @@ describe('TransactionPipeline', () => {
       'hash-1',
       expect.objectContaining({ tier: 'high' }),
     );
+    expect(enforcement.autoFreeze).not.toHaveBeenCalled();
     expect(notifier.notify).toHaveBeenCalled();
-    // the pipeline records the pending review, not a freeze
     const actions = audit.record.mock.calls.map((c) => c[1]);
     expect(actions).toContain('flag_created');
-    expect(actions).not.toContain('account_frozen');
+    expect(actions).not.toContain('auto_freeze');
+  });
+
+  test('high tier below confidence on a notify account: still human review', async () => {
+    const { pipeline, flags, enforcement } = makeDeps(80, 'notify');
+
+    await pipeline.process(tx());
+
+    expect(flags.create).toHaveBeenCalled();
+    expect(enforcement.autoFreeze).not.toHaveBeenCalled();
+  });
+
+  test('high tier at/above confidence on a notify account: auto-freeze + notify', async () => {
+    const { pipeline, enforcement, notifier, audit } = makeDeps(100, 'notify');
+
+    await pipeline.process(tx());
+
+    expect(enforcement.autoFreeze).toHaveBeenCalledWith(
+      ALICE,
+      expect.stringContaining('auto'),
+      expect.objectContaining({ tier: 'high' }),
+    );
+    expect(notifier.notify).toHaveBeenCalled();
+    const actions = audit.record.mock.calls.map((c) => c[1]);
+    expect(actions).toContain('auto_freeze');
+  });
+
+  test('auto-freeze failure falls back to a pending human review', async () => {
+    const { pipeline, enforcement, flags, audit } = makeDeps(100, 'notify');
+    enforcement.autoFreeze.mockRejectedValue(new Error('rpc down'));
+
+    await pipeline.process(tx());
+
+    expect(flags.create).toHaveBeenCalled();
+    const actions = audit.record.mock.calls.map((c) => c[1]);
+    expect(actions).toContain('auto_freeze_failed');
   });
 
   test('notifier failure does not break ingestion', async () => {
