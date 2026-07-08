@@ -8,7 +8,7 @@ use soroban_sdk::{
 use crate::contract::{Guardian, GuardianClient};
 use crate::types::{AccountStatus, Error, Policy, RiskDecision, TxDetails};
 
-const MAX_TX: i128 = 1_000_0000000; // 1000 XLM in stroops
+const MAX_TX: i128 = 10_000_000_000; // 1000 XLM in stroops
 
 fn setup() -> (Env, GuardianClient<'static>, Address) {
     let env = Env::default();
@@ -302,8 +302,7 @@ fn freezing_twice_fails() {
 fn freezing_account_without_policy_fails() {
     let (env, client, _admin) = setup();
 
-    let result =
-        client.try_flag_and_freeze(&Address::generate(&env), &String::from_str(&env, "x"));
+    let result = client.try_flag_and_freeze(&Address::generate(&env), &String::from_str(&env, "x"));
 
     assert_eq!(result, Err(Ok(Error::PolicyNotFound)));
 }
@@ -331,11 +330,7 @@ fn unfreeze_with_threshold_approvals_succeeds() {
     let (env, client, _admin) = setup();
     let (account, approvers) = frozen_account_with_approvers(&env, &client, 2, 3);
 
-    let approvals = vec![
-        &env,
-        approvers.get(0).unwrap(),
-        approvers.get(1).unwrap(),
-    ];
+    let approvals = vec![&env, approvers.get(0).unwrap(), approvers.get(1).unwrap()];
     client.unfreeze(&account, &approvals);
 
     assert_eq!(client.get_status(&account), AccountStatus::Active);
