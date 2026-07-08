@@ -87,8 +87,8 @@ The printed contract ID goes into `backend/.env` as `GUARDIAN_CONTRACT_ID`.
 
 | Phase | Scope | Status |
 |-------|-------|--------|
-| 0 | Monorepo scaffold, CI, Testnet accounts | 🚧 |
-| 1 | Guardian Soroban contract + tests + Testnet deploy | ⏳ |
+| 0 | Monorepo scaffold, CI, Testnet accounts | ✅ |
+| 1 | Guardian Soroban contract + tests + Testnet deploy | ✅ |
 | 2 | Off-chain listener + Postgres storage | ⏳ |
 | 3 | Rule-based risk scoring engine | ⏳ |
 | 4 | Enforcement bridge (manual approval first) | ⏳ |
