@@ -19,6 +19,10 @@ const envSchema = z.object({
     .optional()
     .or(z.literal('').transform(() => undefined)),
   POLL_INTERVAL_MS: z.coerce.number().int().min(1000).default(5000),
+  DASHBOARD_ORIGIN: z
+    .url()
+    .optional()
+    .or(z.literal('').transform(() => undefined)),
 });
 
 export type Config = z.infer<typeof envSchema>;

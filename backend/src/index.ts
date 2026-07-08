@@ -65,16 +65,19 @@ async function main(): Promise<void> {
   });
 
   const review = new ReviewService({ flags, audit, contract });
-  const app = buildServer({
-    accounts,
-    transactions,
-    flags,
-    audit,
-    denylist,
-    policyState,
-    review,
-    contract,
-  });
+  const app = buildServer(
+    {
+      accounts,
+      transactions,
+      flags,
+      audit,
+      denylist,
+      policyState,
+      review,
+      contract,
+    },
+    { corsOrigin: config.DASHBOARD_ORIGIN },
+  );
 
   const server = app.listen(config.PORT, () => {
     process.stdout.write(`guardian backend listening on :${config.PORT}\n`);

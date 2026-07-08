@@ -20,6 +20,11 @@ export interface ApiDeps {
   contract: GuardianContractClient;
 }
 
+export interface ApiOptions {
+  /** Exact dashboard origin allowed to call the API from a browser. */
+  corsOrigin?: string | undefined;
+}
+
 const STELLAR_ADDRESS = /^G[A-Z2-7]{55}$/;
 
 const addAccountSchema = z.object({
@@ -54,8 +59,28 @@ function wrap(handler: (req: Request, res: Response) => Promise<void>) {
   };
 }
 
-export function buildServer(deps: ApiDeps): express.Express {
+export function buildServer(deps: ApiDeps, options: ApiOptions = {}): express.Express {
   const app = express();
+
+  // Exact-origin CORS: reflect only the configured dashboard origin, so a
+  // browser can reach the API without opening it to arbitrary sites.
+  if (options.corsOrigin) {
+    const allowed = options.corsOrigin;
+    app.use((req: Request, res: Response, next: NextFunction) => {
+      if (req.headers.origin === allowed) {
+        res.setHeader('Access-Control-Allow-Origin', allowed);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      }
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+      next();
+    });
+  }
+
   app.use(express.json());
 
   app.get('/health', (_req, res) => ok(res, { status: 'ok' }));
