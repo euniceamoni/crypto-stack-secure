@@ -96,6 +96,19 @@ describe('GuardianEventsListener', () => {
     expect(state?.syncedAt).toBeInstanceOf(Date);
   });
 
+  test('persists the page cursor even when a page contains no events', async () => {
+    const client = {
+      async fetchEvents(_cursor: string | null) {
+        return { events: [], cursor: 'page-cursor-2' };
+      },
+    };
+    const listener = new GuardianEventsListener({ policyState, audit, cursors, client });
+
+    await listener.tick();
+
+    expect(await cursors.get('guardian-events')).toBe('page-cursor-2');
+  });
+
   test('advances cursor so events are not reprocessed', async () => {
     const client = new FakeEventsClient();
     client.events = [frozenEvent('evt-1')];

@@ -42,7 +42,7 @@ export class GuardianEventsListener {
 
   async tick(): Promise<number> {
     const stored = await this.deps.cursors.get(CURSOR_KEY);
-    const { events } = await this.deps.client.fetchEvents(stored);
+    const { events, cursor: pageCursor } = await this.deps.client.fetchEvents(stored);
 
     // Some clients (and retries) can return already-seen events; skip
     // everything up to and including the stored cursor id.
@@ -56,8 +56,11 @@ export class GuardianEventsListener {
       await this.apply(event);
     }
 
-    const last = fresh.at(-1);
-    if (last) await this.deps.cursors.set(CURSOR_KEY, last.id);
+    // RPC getEvents scans a bounded ledger chunk per call and returns a
+    // paging cursor even when the chunk held no events — persist it or
+    // the listener rescans the same empty chunk forever.
+    const next = pageCursor ?? fresh.at(-1)?.id ?? null;
+    if (next && next !== stored) await this.deps.cursors.set(CURSOR_KEY, next);
     return fresh.length;
   }
 
