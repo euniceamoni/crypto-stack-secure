@@ -93,5 +93,5 @@ The printed contract ID goes into `backend/.env` as `GUARDIAN_CONTRACT_ID`.
 | 3 | Rule-based risk scoring engine | ✅ |
 | 4 | Enforcement bridge (manual approval first) | ✅ |
 | 5 | Dashboard | ✅ |
-| 6 | Gated automation | ⏳ |
-| 7 | Hardening, threat model, Mainnet pilot plan | ⏳ |
+| 6 | Gated automation | ✅ |
+| 7 | Hardening, threat model, Mainnet pilot plan | ✅ |

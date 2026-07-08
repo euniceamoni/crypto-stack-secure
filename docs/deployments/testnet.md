@@ -3,12 +3,15 @@
 | Field | Value |
 |-------|-------|
 | Network | Stellar Testnet (`Test SDF Network ; September 2015`) |
-| Contract ID | `CCYST7UPSAYLSQQ6BUQKMGCA56HZMKLIRCJCX6Z766QT4DG7CVAWWZXT` |
+| Contract ID | `CCCTWXPVGTN7KYTEG3XI2FQ33QTY7K2JUGTWBNIGNBJFGDDV3ANU6LOI` |
 | Admin (enforcement service) | `GDZXJVHBAH4A77THBFCNVMZYAEBNPY7SIPHDGL5YZL4HA5LDGIDCIIUZ` |
-| Deploy tx | [`a80b0604…`](https://stellar.expert/explorer/testnet/tx/a80b0604278e91be665e5e17fe2c822b3a39a2ba2371964258b2e9d866efa73f) |
-| Explorer | [stellar.expert](https://stellar.expert/explorer/testnet/contract/CCYST7UPSAYLSQQ6BUQKMGCA56HZMKLIRCJCX6Z766QT4DG7CVAWWZXT) |
+| Explorer | [stellar.expert](https://stellar.expert/explorer/testnet/contract/CCCTWXPVGTN7KYTEG3XI2FQ33QTY7K2JUGTWBNIGNBJFGDDV3ANU6LOI) |
 | soroban-sdk | 26.1.0, target `wasm32v1-none` |
-| Deployed | 2026-07-08 |
+| Deployed | 2026-07-08 (hardened; Phase 7) |
+
+> The original Phase-1 deployment `CCYST7UP…` is superseded by the hardened
+> build above, which blocks frozen-account owners from rewriting their own
+> unfreeze policy (see [../security-review.md](../security-review.md), GRD-1).
 
 Keys are stored as local stellar-cli identities (`guardian-deployer`, `guardian-alice`),
 never in this repository.
