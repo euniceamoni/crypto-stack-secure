@@ -6,6 +6,7 @@ import { formatAmount, relativeTime, shortAddress } from '@/lib/format';
 import type { PolicyView, StoredTransaction } from '@/lib/types';
 import { Address } from './Address';
 import { StatusBadge } from './Badges';
+import { AutomationControl } from './AutomationControl';
 
 function PolicyPanel({ address }: { address: string }) {
   const { data } = usePolling<PolicyView>(() => api.accountPolicy(address), 6000);
@@ -104,6 +105,7 @@ export function AccountDetail({ address }: { address: string }) {
         <Address value={address} full />
       </div>
       <PolicyPanel address={address} />
+      <AutomationControl address={address} />
       <TransactionsPanel address={address} />
     </div>
   );

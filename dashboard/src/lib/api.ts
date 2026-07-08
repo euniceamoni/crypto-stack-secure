@@ -60,6 +60,18 @@ export const api = {
       body: JSON.stringify({ reviewer, note }),
     }),
 
+  setAutomation: (address: string, level: 'manual' | 'notify') =>
+    request<MonitoredAccount>(`/accounts/${address}/automation`, {
+      method: 'POST',
+      body: JSON.stringify({ level }),
+    }),
+
+  requestReview: (address: string, reviewer: string, note: string | null) =>
+    request<{ requested: string }>(`/accounts/${address}/request-review`, {
+      method: 'POST',
+      body: JSON.stringify({ reviewer, note }),
+    }),
+
   addDenylist: (address: string, reason: string) =>
     request<{ address: string; reason: string }>('/denylist', {
       method: 'POST',
