@@ -17,6 +17,7 @@ import { RiskEngine, DEFAULT_RULES } from './scoring/engine.js';
 import { TransactionPipeline } from './enforcement/pipeline.js';
 import { WebhookNotifier } from './enforcement/notifier.js';
 import { ReviewService } from './enforcement/reviewService.js';
+import { ContractAutoEnforcer } from './enforcement/autoEnforcer.js';
 import { GuardianContractClient } from './enforcement/guardianContract.js';
 import { buildServer } from './api/server.js';
 
@@ -45,7 +46,9 @@ async function main(): Promise<void> {
     contextBuilder: new ContextBuilder({ transactions, denylist, policyState }),
     engine: new RiskEngine(DEFAULT_RULES),
     flags,
+    accounts,
     audit,
+    enforcement: new ContractAutoEnforcer(contract, audit),
     notifier: new WebhookNotifier(config.ALERT_WEBHOOK_URL),
   });
 

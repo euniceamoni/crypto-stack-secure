@@ -44,6 +44,10 @@ const denylistSchema = z.object({
 
 const flagStatusSchema = z.enum(['pending', 'approved', 'dismissed']);
 
+const automationSchema = z.object({
+  level: z.enum(['manual', 'notify']),
+});
+
 function ok(res: Response, data: unknown): void {
   res.json({ success: true, data, error: null });
 }
@@ -109,6 +113,39 @@ export function buildServer(deps: ApiDeps, options: ApiOptions = {}): express.Ex
       await deps.accounts.remove(address);
       await deps.audit.record('api', 'account_removed', address, {});
       ok(res, { removed: address });
+    }),
+  );
+
+  // Per-account automation level (Phase 6). 'manual' = human approves every
+  // freeze; 'notify' = auto-freeze at very high confidence, always alerting.
+  app.post(
+    '/accounts/:address/automation',
+    wrap(async (req, res) => {
+      const address = String(req.params.address);
+      const parsed = automationSchema.safeParse(req.body);
+      if (!parsed.success) return fail(res, 400, 'level must be manual or notify');
+      await deps.accounts.setAutomationLevel(address, parsed.data.level);
+      await deps.audit.record('api', 'automation_level_set', address, {
+        level: parsed.data.level,
+      });
+      ok(res, await deps.accounts.get(address));
+    }),
+  );
+
+  // Fast-track override: an account owner requests expedited review of the
+  // account's latest flag. Records the request; SLA tracking lives off the
+  // audit trail. Never mutates enforcement state directly.
+  app.post(
+    '/accounts/:address/request-review',
+    wrap(async (req, res) => {
+      const address = String(req.params.address);
+      const parsed = reviewSchema.safeParse(req.body);
+      if (!parsed.success) return fail(res, 400, 'reviewer is required');
+      await deps.audit.record(parsed.data.reviewer, 'review_requested', address, {
+        note: parsed.data.note ?? null,
+        requestedAt: new Date().toISOString(),
+      });
+      ok(res, { requested: address });
     }),
   );
 
