@@ -11,16 +11,16 @@ export interface HorizonPaymentRecord {
   transaction_successful: boolean;
   type: string;
   created_at: string;
-  asset_type?: string;
-  asset_code?: string;
-  asset_issuer?: string;
-  from?: string;
-  to?: string;
-  amount?: string;
-  funder?: string;
-  account?: string;
-  starting_balance?: string;
-  transaction?: { memo?: string; ledger?: number };
+  asset_type?: string | undefined;
+  asset_code?: string | undefined;
+  asset_issuer?: string | undefined;
+  from?: string | undefined;
+  to?: string | undefined;
+  amount?: string | undefined;
+  funder?: string | undefined;
+  account?: string | undefined;
+  starting_balance?: string | undefined;
+  transaction?: { memo?: string; ledger?: number } | undefined;
 }
 
 /** Ledger sequence from a TOID-style operation id (ledger in the high 32 bits). */
