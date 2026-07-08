@@ -31,8 +31,21 @@ impl Guardian {
         policy: Policy,
     ) -> Result<(), Error> {
         caller.require_auth();
-        if caller != account && caller != read_admin(&env) {
+        let is_admin = caller == read_admin(&env);
+        if caller != account && !is_admin {
             return Err(Error::Unauthorized);
+        }
+        // Security: while frozen, the account owner must not rewrite the
+        // approver set or threshold — that would let a compromised key
+        // unfreeze itself. Only the admin may edit a frozen account's policy.
+        if !is_admin
+            && env
+                .storage()
+                .persistent()
+                .get(&DataKey::Status(account.clone()))
+                == Some(AccountStatus::Frozen)
+        {
+            return Err(Error::AlreadyFrozen);
         }
         validate_policy(&policy)?;
 
