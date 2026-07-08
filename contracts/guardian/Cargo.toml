@@ -1,0 +1,18 @@
+[package]
+name = "guardian"
+description = "Guardian policy contract: per-account risk policies, freeze/unfreeze enforcement, on-chain audit events"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["lib", "cdylib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
