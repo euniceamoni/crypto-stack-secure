@@ -1,65 +1,59 @@
-import Image from "next/image";
+'use client';
 
-export default function Home() {
+import { useState } from 'react';
+import { AccountsFeed } from '@/components/AccountsFeed';
+import { AccountDetail } from '@/components/AccountDetail';
+import { ReviewQueue } from '@/components/ReviewQueue';
+import { AuditLog } from '@/components/AuditLog';
+import { WalletConnect } from '@/components/WalletConnect';
+
+export default function Dashboard() {
+  const [selected, setSelected] = useState<string | null>(null);
+  const [reviewer, setReviewer] = useState('console-operator');
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+    <div className="mx-auto min-h-screen max-w-[100rem] px-4 py-6 sm:px-8">
+      <header className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-line pb-5">
+        <div>
+          <div className="mb-1 flex items-center gap-3">
+            <div className="flex h-8 w-8 items-center justify-center rounded-sm border border-safe/40 bg-safe/10">
+              <span className="text-safe">◈</span>
+            </div>
+            <h1 className="font-display text-3xl font-extrabold tracking-tight">GUARDIAN</h1>
+            <span className="mono mt-1 rounded-sm border border-warn/40 bg-warn/10 px-2 py-0.5 text-[0.625rem] font-semibold uppercase tracking-wider text-warn">
+              Testnet
+            </span>
+          </div>
+          <p className="mono pl-11 text-xs text-text-lo">
+            on-chain transaction monitoring &amp; fraud enforcement — stellar soroban
           </p>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
+            <span className="live-dot h-2 w-2 rounded-full bg-safe" />
+            <span className="mono text-xs text-text-mid">live</span>
+          </div>
+          <WalletConnect onConnect={(addr) => setReviewer(addr)} />
+        </div>
+      </header>
+
+      <main className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <div className="space-y-4 lg:col-span-4">
+          <AccountsFeed selected={selected} onSelect={setSelected} />
+          {selected && <AccountDetail address={selected} />}
+        </div>
+
+        <div className="space-y-4 lg:col-span-8">
+          <ReviewQueue reviewer={reviewer} />
+          <div className="h-[28rem]">
+            <AuditLog />
+          </div>
         </div>
       </main>
+
+      <footer className="mono mt-10 border-t border-line pt-4 text-center text-[0.625rem] uppercase tracking-widest text-text-lo">
+        no silent enforcement · every freeze requires human approval · full on-chain audit trail
+      </footer>
     </div>
   );
 }
