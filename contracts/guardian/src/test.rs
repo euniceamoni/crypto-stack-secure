@@ -106,6 +106,42 @@ fn set_policy_rejects_nonpositive_max_amount() {
 }
 
 #[test]
+fn frozen_account_owner_cannot_rewrite_policy() {
+    // Security: a frozen owner must not be able to rewrite the approver set
+    // and threshold to unfreeze themselves. Only admin may edit while frozen.
+    let (env, client, _admin) = setup();
+    let account = Address::generate(&env);
+    let attacker = Address::generate(&env);
+    client.set_policy(
+        &account,
+        &account,
+        &policy_with(&env, &vec![&env, Address::generate(&env)], 1),
+    );
+    client.flag_and_freeze(&account, &String::from_str(&env, "compromise"));
+
+    // Owner tries to swap approvers to their own key while frozen.
+    let malicious = policy_with(&env, &vec![&env, attacker], 1);
+    let result = client.try_set_policy(&account, &account, &malicious);
+
+    assert_eq!(result, Err(Ok(Error::AlreadyFrozen)));
+}
+
+#[test]
+fn admin_can_still_set_policy_while_frozen() {
+    let (env, client, admin) = setup();
+    let account = Address::generate(&env);
+    client.set_policy(&account, &account, &simple_policy(&env));
+    client.flag_and_freeze(&account, &String::from_str(&env, "reason"));
+
+    let updated = policy_with(&env, &vec![&env, Address::generate(&env)], 1);
+    client.set_policy(&admin, &account, &updated);
+
+    assert_eq!(client.get_policy(&account), updated);
+    // status is unchanged by a policy edit
+    assert_eq!(client.get_status(&account), AccountStatus::Frozen);
+}
+
+#[test]
 fn set_policy_emits_event() {
     let (env, client, _admin) = setup();
     let account = Address::generate(&env);
