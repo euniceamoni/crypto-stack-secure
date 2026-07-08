@@ -82,6 +82,16 @@ export class FlagsRepo {
     return rows[0] ? toFlag(rows[0]) : null;
   }
 
+  /** Return an erroneously-resolved flag to the pending queue. */
+  async reopen(id: number): Promise<void> {
+    await this.pool.query(
+      `UPDATE flags
+       SET status = 'pending', resolved_at = NULL, resolved_by = NULL, resolution_note = NULL
+       WHERE id = $1`,
+      [id],
+    );
+  }
+
   /** Flags raised for an account in the trailing window (any status). */
   async countRecentForAccount(account: string, windowSeconds: number): Promise<number> {
     const { rows } = await this.pool.query<{ n: string }>(
