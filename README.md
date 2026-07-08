@@ -41,7 +41,7 @@ Stellar Testnet
 
 ## Prerequisites
 
-- Rust (stable) with the `wasm32-unknown-unknown` target
+- Rust (stable, 1.84+) with the `wasm32v1-none` target
 - [stellar-cli](https://developers.stellar.org/docs/tools/cli) (`cargo install --locked stellar-cli`)
 - Node.js ≥ 20
 - PostgreSQL ≥ 14 (backend storage)
@@ -76,7 +76,7 @@ stellar keys generate guardian-deployer --network testnet --fund
 cd contracts
 stellar contract build
 stellar contract deploy \
-  --wasm target/wasm32-unknown-unknown/release/guardian.wasm \
+  --wasm target/wasm32v1-none/release/guardian.wasm \
   --source guardian-deployer \
   --network testnet
 ```
