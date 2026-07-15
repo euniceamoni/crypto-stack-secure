@@ -23,6 +23,47 @@ const envSchema = z.object({
     .url()
     .optional()
     .or(z.literal('').transform(() => undefined)),
+
+  // SEP-10 reviewer authentication. Required, not optional: without these the
+  // API cannot prove who is ordering a freeze, and the previous behaviour —
+  // trusting a caller-supplied name — is not a fallback worth degrading to.
+  // Failing at startup is the point.
+  SEP10_SERVER_SECRET: z
+    .string()
+    .regex(/^S[A-Z2-7]{55}$/, 'must be a Stellar secret key'),
+  /** The domain reviewers are authenticating to; embedded in the challenge. */
+  SEP10_HOME_DOMAIN: z.string().min(1),
+  /**
+   * The domain serving this API. Defaults to the home domain, which is correct
+   * only when the API and the challenge issuer share a host — set it explicitly
+   * when they do not, or clients will reject the challenge.
+   */
+  SEP10_WEB_AUTH_DOMAIN: z
+    .string()
+    .min(1)
+    .optional()
+    .or(z.literal('').transform(() => undefined)),
+  /** Signs session tokens. A leaked value lets an attacker mint any reviewer. */
+  SESSION_SIGNING_SECRET: z
+    .string()
+    .min(16, 'must be at least 16 characters'),
+
+  /**
+   * Comma-separated issuer secret keys, for assets Guardian can actually halt.
+   *
+   * A freeze only binds when Guardian can sign as the asset's ISSUER and that
+   * issuer has AUTH_REVOCABLE set — only then can it clear the AUTHORIZED flag
+   * on a holder's trustline. Guardian will never hold a third party's issuing
+   * key, so in practice this covers only assets Guardian itself issues;
+   * everything else is advisory and reports as such.
+   *
+   * Empty is the correct default. An empty provider means every freeze is
+   * honestly advisory, which beats implying reach we do not have.
+   */
+  ISSUER_SECRET_KEYS: z
+    .string()
+    .optional()
+    .or(z.literal('').transform(() => undefined)),
 });
 
 export type Config = z.infer<typeof envSchema>;
