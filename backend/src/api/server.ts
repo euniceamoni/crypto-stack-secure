@@ -379,11 +379,68 @@ export function buildServer(deps: ApiDeps, options: ApiOptions = {}): express.Ex
     '/accounts/:address/policy',
     wrap(async (req, res) => {
       const address = String(req.params.address);
-      const [mirror, onChainStatus] = await Promise.all([
+      const [mirror, onChainStatus, onboardingState] = await Promise.all([
         deps.policyState.get(address),
         deps.contract.getStatus(address),
+        deps.contract.getOnboardingState(address),
       ]);
-      ok(res, { mirror, onChainStatus });
+      // onboardingState is not decoration: flag_and_freeze refuses to act
+      // without an on-chain policy, so a 'not_onboarded' account cannot be
+      // enforced against at all and must never render as merely 'active'.
+      ok(res, { mirror, onChainStatus, onboardingState });
+    }),
+  );
+
+  // Onboarding: write the account's policy on-chain. Without this the contract
+  // has nothing to enforce against, which is why it requires a proven reviewer.
+  app.post(
+    '/accounts/:address/policy',
+    enforcementLimit,
+    authenticated,
+    wrap(async (req, res) => {
+      const caller = options.enforcementAddress;
+      if (!caller) return fail(res, 503, 'enforcement key is not configured; cannot set policy');
+
+      const address = String(req.params.address);
+      const parsed = policySchema.safeParse(req.body);
+      if (!parsed.success) return fail(res, 400, parsed.error.issues[0]?.message ?? 'invalid');
+
+      const reviewer = provenReviewer(req);
+      const onChainTx = await deps.contract.setPolicy(caller, address, parsed.data);
+      await deps.audit.record(reviewer.address, 'policy_set', address, {
+        onChainTx,
+        policy: parsed.data,
+      });
+      ok(res, { onChainTx, policy: parsed.data });
+    }),
+  );
+
+  /**
+   * Release a frozen account.
+   *
+   * BOUNDARY: this service cannot manufacture an approval. Each entry in
+   * `approvals` must be a SorobanAuthorizationEntry an approver's own wallet
+   * signed for this exact invocation; we validate and pay, nothing more. See
+   * the report: no endpoint yet hands an approver the preimage to sign, so this
+   * path is sound but not currently reachable end-to-end.
+   */
+  app.post(
+    '/accounts/:address/unfreeze',
+    enforcementLimit,
+    authenticated,
+    wrap(async (req, res) => {
+      const address = String(req.params.address);
+      const parsed = unfreezeSchema.safeParse(req.body);
+      if (!parsed.success) return fail(res, 400, parsed.error.issues[0]?.message ?? 'invalid');
+
+      const reviewer = provenReviewer(req);
+      const onChainTx = await deps.contract.unfreeze(address, parsed.data.approvals);
+      await deps.audit.record(reviewer.address, 'unfreeze_submitted', address, {
+        onChainTx,
+        // The approvers, never their signatures.
+        approvers: parsed.data.approvals.map((approval) => approval.approver),
+      });
+      ok(res, { onChainTx });
     }),
   );
 
