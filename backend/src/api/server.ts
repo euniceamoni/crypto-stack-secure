@@ -353,9 +353,13 @@ export function buildServer(deps: ApiDeps, options: ApiOptions = {}): express.Ex
     '/accounts/:address/request-review',
     wrap(async (req, res) => {
       const address = String(req.params.address);
-      const parsed = reviewSchema.safeParse(req.body);
+      const parsed = reviewRequestSchema.safeParse(req.body);
       if (!parsed.success) return fail(res, 400, 'reviewer is required');
-      await deps.audit.record(parsed.data.reviewer, 'review_requested', address, {
+      // Actor is 'api', not the caller's string. This endpoint is open, so a
+      // caller-supplied actor would let anyone write audit entries attributed
+      // to a name of their choosing. It is a claim, so it is stored as one.
+      await deps.audit.record('api', 'review_requested', address, {
+        requestedBy: parsed.data.reviewer,
         note: parsed.data.note ?? null,
         requestedAt: new Date().toISOString(),
       });
