@@ -454,29 +454,48 @@ export function buildServer(deps: ApiDeps, options: ApiOptions = {}): express.Ex
     }),
   );
 
+  // Approve is the one path to an on-chain freeze. Identity is proven, never
+  // asserted: `provenReviewer` is the only source of the actor recorded here.
   app.post(
     '/flags/:id/approve',
+    enforcementLimit,
+    authenticated,
     wrap(async (req, res) => {
       const parsed = reviewSchema.safeParse(req.body);
-      if (!parsed.success) return fail(res, 400, 'reviewer is required');
+      if (!parsed.success) return fail(res, 400, parsed.error.issues[0]?.message ?? 'invalid');
+
+      const reviewer = provenReviewer(req);
       const result = await deps.review.approve(
         Number(req.params.id),
-        parsed.data.reviewer,
+        reviewer.address,
         parsed.data.note ?? null,
       );
       if (!result) return fail(res, 409, 'flag not found or already resolved');
-      ok(res, result);
+
+      const outcome = await enforceAssets(
+        deps,
+        result.flag.account,
+        result.onChainTx,
+        reviewer.address,
+      );
+      // `outcome` rides along rather than replacing the old shape: a freeze that
+      // bound nothing must not render identically to one that bound everything.
+      ok(res, { ...result, outcome });
     }),
   );
 
   app.post(
     '/flags/:id/dismiss',
+    enforcementLimit,
+    authenticated,
     wrap(async (req, res) => {
       const parsed = reviewSchema.safeParse(req.body);
-      if (!parsed.success) return fail(res, 400, 'reviewer is required');
+      if (!parsed.success) return fail(res, 400, parsed.error.issues[0]?.message ?? 'invalid');
+
+      const reviewer = provenReviewer(req);
       const flag = await deps.review.dismiss(
         Number(req.params.id),
-        parsed.data.reviewer,
+        reviewer.address,
         parsed.data.note ?? null,
       );
       if (!flag) return fail(res, 409, 'flag not found or already resolved');
