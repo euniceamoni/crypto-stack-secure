@@ -10,14 +10,16 @@ an on-chain event, so the audit trail is verifiable independently of this softwa
 the [pre-Mainnet checklist](docs/threat-model.md#pre-mainnet-checklist) is satisfied.
 
 - **Live contract:** [`CCCTWXPVGTN7KYTEG3XI2FQ33QTY7K2JUGTWBNIGNBJFGDDV3ANU6LOI`](https://stellar.expert/explorer/testnet/contract/CCCTWXPVGTN7KYTEG3XI2FQ33QTY7K2JUGTWBNIGNBJFGDDV3ANU6LOI) (Testnet)
-- **Tests:** 27 contract (Rust) + 76 backend (TypeScript), all passing
+- **Tests:** 27 contract (Rust) + 239 backend (TypeScript), all passing
 - **Docs:** [Threat model](docs/threat-model.md) · [Security review](docs/security-review.md) · [Testnet deployment](docs/deployments/testnet.md)
 
 ## Design principles
 
 1. **A false positive that freezes legitimate funds is the worst-case failure.**
-   Enforcement defaults to manual human approval; automation is opt-in and gated behind a
-   conservative confidence bar.
+   Manual human approval is the default. Automation is opt-in per account, and even then a
+   `notify` account only auto-freezes at very high confidence (score ≥ 95) — so "manual is
+   the default; `notify` accounts auto-freeze at very high confidence" is the honest one-line
+   summary, not "every freeze requires a human".
 2. **No silent enforcement.** Every state-changing action (freeze, unfreeze, policy change)
    emits a typed Soroban event — the on-chain audit trail is a core feature, not a log.
 3. **Native controls first.** Stellar multi-sig and `AUTH_REQUIRED`/`AUTH_REVOCABLE` asset
@@ -144,7 +146,7 @@ cd ../backend
 npm install
 cp .env.example .env                           # then edit (see Configuration below)
 npm run migrate                                 # apply schema
-npm test                                        # 76 tests (needs a reachable Postgres)
+npm test                                        # 239 tests (needs a reachable Postgres)
 npm run dev                                      # API on :4000 + listener/scoring loop
 
 # 4. Dashboard
@@ -169,10 +171,18 @@ Backend environment (`backend/.env`, see `.env.example`):
 | `SOROBAN_RPC_URL` | — | Soroban RPC endpoint (default: Testnet) |
 | `NETWORK_PASSPHRASE` | — | Network passphrase (Mainnet is refused at startup) |
 | `ENFORCEMENT_SECRET_KEY` | for freezes | Admin key that signs `flag_and_freeze`; never commit it |
+| `SEP10_SERVER_SECRET` | yes | Signs SEP-10 reviewer challenges; the service refuses to start without it |
+| `SEP10_HOME_DOMAIN` | yes | Domain reviewers authenticate to, embedded in the challenge |
+| `SEP10_WEB_AUTH_DOMAIN` | yes | Domain serving this API (defaults to `SEP10_HOME_DOMAIN`) |
+| `SESSION_SIGNING_SECRET` | yes | Signs reviewer session tokens (≥16 chars); leaking it lets an attacker mint any reviewer |
+| `ISSUER_SECRET_KEYS` | — | Comma-separated issuer secret keys for assets Guardian can bind; **empty = every freeze is advisory** (safe default) |
 | `DASHBOARD_ORIGIN` | for the UI | Exact browser origin allowed via CORS |
 | `ALERT_WEBHOOK_URL` | — | Webhook for high-risk alerts |
 | `POLL_INTERVAL_MS` | — | Listener poll cadence (default 5000) |
 | `PORT` | — | API port (default 4000) |
+
+The four SEP-10 / session variables are **required** — there is no unauthenticated fallback,
+because trusting a caller-supplied reviewer name was the vulnerability they replace (GRD-2).
 
 Dashboard: `NEXT_PUBLIC_API_URL` (backend base URL).
 
@@ -200,25 +210,48 @@ admin secret goes into `ENFORCEMENT_SECRET_KEY`. See
 Base URL `http://localhost:4000`. All responses use the envelope
 `{ success, data, error }`.
 
-| Method | Path | Description |
-|--------|------|-------------|
-| `GET` | `/health` | Liveness check |
-| `GET` | `/accounts` | List monitored accounts |
-| `POST` | `/accounts` | Start monitoring `{ address, label? }` |
-| `DELETE` | `/accounts/:address` | Stop monitoring |
-| `POST` | `/accounts/:address/automation` | Set automation `{ level: "manual" \| "notify" }` |
-| `POST` | `/accounts/:address/request-review` | Fast-track appeal `{ reviewer, note? }` |
-| `GET` | `/accounts/:address/transactions` | Recent transactions (`?limit`) |
-| `GET` | `/accounts/:address/policy` | Mirrored policy + live on-chain status |
-| `GET` | `/flags` | Review queue (`?status=pending\|approved\|dismissed`) |
-| `POST` | `/flags/:id/approve` | Approve → on-chain freeze `{ reviewer, note? }` |
-| `POST` | `/flags/:id/dismiss` | Dismiss as false positive `{ reviewer, note? }` |
-| `POST` | `/denylist` | Add counterparty `{ address, reason }` |
-| `DELETE` | `/denylist/:address` | Remove from denylist |
-| `GET` | `/audit` | Audit trail, newest first (`?limit`) |
+The **Auth** column marks endpoints that require a reviewer bearer token (see below).
 
-Approving a flag is the **only** path from the API to an on-chain freeze, and it is fully
-audited.
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/health` | — | Liveness check |
+| `GET` | `/auth/challenge` | — | SEP-10: fetch a challenge to sign (`?address=G…`) |
+| `POST` | `/auth/verify` | — | SEP-10: exchange a signed challenge for a session bearer token |
+| `GET` | `/accounts` | — | List monitored accounts |
+| `POST` | `/accounts` | bearer | Start monitoring `{ address, label? }` |
+| `DELETE` | `/accounts/:address` | bearer | Stop monitoring |
+| `POST` | `/accounts/:address/automation` | bearer | Set automation `{ level: "manual" \| "notify" }` |
+| `POST` | `/accounts/:address/request-review` | — | Fast-track appeal `{ reviewer, note? }` (self-asserted; recorded as request detail, never as the audit actor) |
+| `GET` | `/accounts/:address/transactions` | — | Recent transactions (`?limit`) |
+| `GET` | `/accounts/:address/policy` | — | Mirrored policy + live on-chain status + onboarding state |
+| `POST` | `/accounts/:address/policy` | bearer | Onboard / reconfigure the on-chain policy `{ maxTxAmount, allowlistMode, allowedCounterparties, approvers, unfreezeThreshold }` |
+| `POST` | `/accounts/:address/unfreeze` | bearer | Submit a multi-sig `unfreeze` (wired, **CLI-only for now** — see below) |
+| `GET` | `/flags` | — | Review queue (`?status=pending\|approved\|dismissed`) |
+| `POST` | `/flags/:id/approve` | bearer | Approve → on-chain freeze `{ note? }` |
+| `POST` | `/flags/:id/dismiss` | bearer | Dismiss as false positive `{ note? }` |
+| `POST` | `/denylist` | bearer | Add counterparty `{ address, reason }` |
+| `DELETE` | `/denylist/:address` | bearer | Remove from denylist |
+| `GET` | `/audit` | — | Audit trail, newest first (`?limit`) |
+
+**Reviewer authentication (SEP-10).** Every enforcement-relevant endpoint requires a bearer
+token. A reviewer proves control of a Stellar key by signing a server-minted challenge
+(`GET /auth/challenge` → `POST /auth/verify`), and the proven address must additionally be on
+the reviewer allowlist. Identity is proven, never asserted: the middleware strips any
+caller-supplied `reviewer` field, so `approve`/`dismiss` no longer accept one — the actor
+recorded is always the proven address.
+
+**Freeze reachability.** `approve` remains the only path to a *manual* on-chain freeze, but it
+is no longer the only path from the API to a freeze: a `notify` account auto-freezes at score
+≥ 95. That is why `automation` **and** `denylist` are also gated — while they were open, an
+unauthenticated caller could arm autonomous enforcement (set `notify`, then denylist a
+counterparty the victim transacts with, which scores 100 and clears the ≥ 95 bar) and reach a
+freeze with no credentials. That indirect path is now closed (GRD-3).
+
+**Unfreeze is wired but CLI-only.** `POST /accounts/:address/unfreeze` validates and submits
+approver signatures, but nothing yet mints the invocation preimage an approver's wallet must
+sign, so the dashboard's signing action is intentionally disabled with an on-screen
+explanation. Release a frozen account with the CLI until that endpoint exists — do not expect
+a working end-to-end unfreeze from the console.
 
 ## Guardian contract interface
 
@@ -230,7 +263,7 @@ audited.
 
 ```bash
 cd contracts && cargo test          # 27 contract tests
-cd backend   && npm test            # 76 tests (repos, listeners, scoring, enforcement, API)
+cd backend   && npm test            # 239 tests (repos, listeners, scoring, enforcement, auth, API)
 ```
 
 Backend tests run against a real Postgres (`TEST_DATABASE_URL`, default a `guardian_test`
@@ -240,9 +273,13 @@ database), created automatically on first run.
 
 - [Threat model](docs/threat-model.md) — assets, trust boundaries, threats/mitigations, and
   explicit failure modes (fail-open detection, fail-safe enforcement).
-- [Security review](docs/security-review.md) — including **GRD-1** (HIGH, fixed): a frozen
-  account's owner could rewrite its own unfreeze policy and self-release; the contract now
-  blocks non-admin policy edits while frozen.
+- [Security review](docs/security-review.md) — the contract-scoped review (**GRD-1**, HIGH,
+  fixed: a frozen owner could rewrite its own unfreeze policy and self-release) plus the
+  off-chain findings from this session: **GRD-2** (the API had no authentication and trusted a
+  caller-supplied reviewer string — fixed via SEP-10 + an allowlist), **GRD-3** (an indirect
+  unauthenticated path to a freeze through the open `automation` + `denylist` endpoints —
+  fixed by gating them), and the policy-sync/structuring detection gap (structuring detection
+  was silently disabled because policies were never mirrored — fixed).
 
 Secrets are never committed: the enforcement key lives only in local stellar-cli identities
 and `.env` (gitignored). A Mainnet passphrase is rejected at backend startup.
