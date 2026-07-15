@@ -504,25 +504,39 @@ export function buildServer(deps: ApiDeps, options: ApiOptions = {}): express.Ex
   );
 
   // ----- denylist -----
+  //
+  // GATED. The denylist is not advisory metadata — it is an enforcement input.
+  // A denylisted counterparty scores 100, which alone clears the >=95
+  // auto-freeze bar, so writing here is equivalent to arming a freeze against
+  // anyone who transacts with that address. It is exactly as privileged as
+  // approving a flag and is gated identically.
   app.post(
     '/denylist',
+    enforcementLimit,
+    authenticated,
     wrap(async (req, res) => {
       const parsed = denylistSchema.safeParse(req.body);
       if (!parsed.success) return fail(res, 400, parsed.error.issues[0]?.message ?? 'invalid');
       await deps.denylist.add(parsed.data.address, parsed.data.reason);
-      await deps.audit.record('api', 'denylist_added', parsed.data.address, {
-        reason: parsed.data.reason,
-      });
+      await deps.audit.record(
+        provenReviewer(req).address,
+        'denylist_added',
+        parsed.data.address,
+        { reason: parsed.data.reason },
+      );
       ok(res, parsed.data);
     }),
   );
 
+  // Gated for the mirror-image reason: removing an entry silently lowers the
+  // score of a counterparty already judged dangerous.
   app.delete(
     '/denylist/:address',
+    authenticated,
     wrap(async (req, res) => {
       const address = String(req.params.address);
       await deps.denylist.remove(address);
-      await deps.audit.record('api', 'denylist_removed', address, {});
+      await deps.audit.record(provenReviewer(req).address, 'denylist_removed', address, {});
       ok(res, { removed: address });
     }),
   );
