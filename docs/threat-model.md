@@ -28,7 +28,8 @@ always leaves both an alert and an on-chain audit record.
 | Admin / enforcement key | Semi | Can freeze and edit policy, **cannot move funds**. Must be multi-sig/HSM in production. |
 | Off-chain services (listener, scorer, API) | No | Can be wrong, slow, or down. Never given custody. Their failure must be safe. |
 | Account owner key | No | May be the compromised asset. Cannot self-unfreeze while frozen (GRD-1 fix). |
-| Dashboard / reviewer | Semi | A human gate on enforcement; approvals are audited. |
+| Reviewer identity | Semi | A human gate on enforcement. Identity is **proven, not asserted**: reviewers authenticate via SEP-10 and must be on the allowlist; the caller-supplied `reviewer` field is stripped (GRD-2 fix). Approvals are audited to the proven address. |
+| Unauthenticated API caller | No | Reaches only public reads and the self-asserted fast-track appeal. Every enforcement input — approve, dismiss, policy, automation, denylist, unfreeze — requires a bearer token (GRD-2/GRD-3). |
 
 ## Threats and mitigations
 
@@ -42,6 +43,8 @@ always leaves both an alert and an on-chain audit record.
 | T6 | Silent/unattributable enforcement | Every state change emits a typed on-chain event; API mirrors to audit_log | Trust in event completeness (reviewed) |
 | T7 | Admin key compromise | Contract has no custody (freeze-only blast radius); require multi-sig admin in prod | Mass-freeze DoS possible until admin rotated |
 | T8 | Listener replays / double-ingests | Idempotent ingestion on `(op_id, account)`; cursor resumption | — |
+| T9 | Unauthenticated caller triggers/arms a freeze via the API | SEP-10 + allowlist on every enforcement endpoint; `automation` and `denylist` gated so the indirect auto-freeze path is closed (GRD-2/GRD-3) | Reviewer key custody; in-memory nonce store re-opens a ~5-min replay window across restarts/replicas |
+| T10 | Structuring evaded because the policy mirror is stale | `policy_set` mirrors the real policy; a failed read is recorded, not marked synced (GRD-4) | An un-onboarded account has structuring disabled by design (reported via `OnboardingState`) |
 
 ## What Guardian does NOT protect against
 
@@ -95,7 +98,12 @@ approval retained even where automation exists):
 - [ ] Third-party audit of the Guardian contract.
 - [ ] Admin key is multi-sig or HSM-backed, not a single service key.
 - [ ] Every protected asset's `AUTH_REVOCABLE` integration verified end-to-end,
-      or the freeze scope documented as advisory for that asset.
+      or the freeze scope documented as advisory for that asset. *Partially
+      addressed:* `AssetEnforcer` (`backend/src/enforcement/assetEnforcer.ts`)
+      now derives binding-vs-advisory from the chain on every freeze and reports
+      `fullyBinding`, so an advisory freeze cannot present as binding. What
+      remains is operational: confirm, per asset, which side of that line it
+      falls on, and that `ISSUER_SECRET_KEYS` covers the assets that must bind.
 - [ ] Review SLA defined and staffed; fast-track appeal tested.
 - [ ] Alerting verified (webhook reachable, on-call rota).
 - [ ] Measured false-positive rate from Testnet acceptable at chosen thresholds.
