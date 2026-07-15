@@ -3,22 +3,52 @@
 import { api } from '@/lib/api';
 import { usePolling } from '@/lib/usePolling';
 import { formatAmount, relativeTime, shortAddress } from '@/lib/format';
-import type { PolicyView, StoredTransaction } from '@/lib/types';
+import type { OnboardingState, PolicyView, StoredTransaction } from '@/lib/types';
 import { Address } from './Address';
 import { StatusBadge } from './Badges';
 import { AutomationControl } from './AutomationControl';
+import { OnboardingBadge } from './OnboardingBadge';
+import { PolicyConfig } from './PolicyConfig';
 
-function PolicyPanel({ address }: { address: string }) {
-  const { data } = usePolling<PolicyView>(() => api.accountPolicy(address), 6000);
-  const status = data?.onChainStatus;
-  const mirror = data?.mirror;
+function PolicyPanel({
+  policy,
+  onboarding,
+  resolved,
+}: {
+  policy: PolicyView | null;
+  onboarding: OnboardingState;
+  /** False until the first read settles, so load ≠ "we cannot tell". */
+  resolved: boolean;
+}) {
+  const status = policy?.onChainStatus;
+  const mirror = policy?.mirror;
 
   return (
     <div className="panel p-5">
-      <div className="mb-4 flex items-center justify-between">
+      <div className="mb-4 flex items-center justify-between gap-3">
         <h3 className="font-display text-base font-bold">On-Chain Policy</h3>
-        {status ? <StatusBadge status={status} /> : <span className="eyebrow">no policy</span>}
+        <div className="flex items-center gap-2">
+          {resolved && <OnboardingBadge state={onboarding} />}
+          {status && <StatusBadge status={status} />}
+        </div>
       </div>
+
+      {resolved && onboarding === 'not_onboarded' && (
+        <p className="mb-4 rounded-sm border border-alert/40 bg-alert/10 px-3 py-2 text-xs leading-relaxed text-text-mid">
+          <span className="text-alert">This account cannot be frozen.</span> The contract refuses to
+          act without a policy, so enforcement dead-ends here and structuring detection is off. Set
+          a policy below to close the gap.
+        </p>
+      )}
+
+      {resolved && onboarding === 'unknown' && (
+        <p className="mb-4 rounded-sm border border-dashed border-warn/50 px-3 py-2 text-xs leading-relaxed text-text-mid">
+          <span className="text-warn">Onboarding state could not be read.</span> The RPC did not
+          answer, so we cannot say whether this account is enforceable. Retry before trusting the
+          panel below.
+        </p>
+      )}
+
       {mirror ? (
         <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
           <div>
@@ -41,13 +71,10 @@ function PolicyPanel({ address }: { address: string }) {
           </div>
         </dl>
       ) : (
-        <p className="text-sm text-text-lo">
-          No policy mirrored yet. Set one via the contract or connect the owner wallet.
-        </p>
+        <p className="text-sm text-text-lo">No policy mirrored yet.</p>
       )}
-      {mirror?.syncedAt && (
-        <p className="eyebrow mt-4">synced {relativeTime(mirror.syncedAt)}</p>
-      )}
+
+      {mirror?.syncedAt && <p className="eyebrow mt-4">synced {relativeTime(mirror.syncedAt)}</p>}
     </div>
   );
 }
@@ -98,13 +125,35 @@ function TransactionsPanel({ address }: { address: string }) {
 }
 
 export function AccountDetail({ address }: { address: string }) {
+  const { data, loading, refresh } = usePolling<PolicyView>(
+    () => api.accountPolicy(address),
+    6000,
+  );
+
+  /* No data yet means the first read is still in flight or it failed — in
+     neither case have we established a state, so 'unknown' is the honest
+     answer. It is never silently downgraded to 'not_onboarded'. */
+  const onboarding: OnboardingState = data?.onboardingState ?? 'unknown';
+
+  /* Suppress the badge until the first read settles: flashing "state unknown"
+     during a normal load would cry wolf on a signal that must stay meaningful. */
+  const resolved = !loading || data !== null;
+
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3">
         <span className="eyebrow">inspecting</span>
         <Address value={address} full />
+        {resolved ? <OnboardingBadge state={onboarding} /> : <span className="eyebrow">checking…</span>}
       </div>
-      <PolicyPanel address={address} />
+      <PolicyPanel policy={data} onboarding={onboarding} resolved={resolved} />
+      {resolved && onboarding === 'not_onboarded' && (
+        <PolicyConfig
+          address={address}
+          onSubmit={(policy) => api.setPolicy(address, policy)}
+          onSaved={refresh}
+        />
+      )}
       <AutomationControl address={address} />
       <TransactionsPanel address={address} />
     </div>
