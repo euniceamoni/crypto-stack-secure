@@ -223,7 +223,9 @@ export function buildServer(deps: ApiDeps, options: ApiOptions = {}): express.Ex
         res.setHeader('Access-Control-Allow-Origin', allowed);
         res.setHeader('Vary', 'Origin');
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+        // Authorization must be listed or the browser will not send the
+        // reviewer's session token on the enforcement endpoints.
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
       }
       if (req.method === 'OPTIONS') {
         res.status(204).end();
@@ -235,7 +237,52 @@ export function buildServer(deps: ApiDeps, options: ApiOptions = {}): express.Ex
 
   app.use(express.json());
 
+  // Identity is proven (SEP-10 + session token); authority is the allowlist.
+  // Kept as two questions so a revoked reviewer's attempt (403) never reads as
+  // an anonymous one (401).
+  const authenticated = requireReviewer({
+    tokens: deps.tokens,
+    isAuthorizedReviewer: (address) => deps.reviewers.isAuthorized(address),
+  });
+  const authLimit = rateLimit(options.authRateLimit ?? DEFAULT_AUTH_RATE_LIMIT);
+  const enforcementLimit = rateLimit(
+    options.enforcementRateLimit ?? DEFAULT_ENFORCEMENT_RATE_LIMIT,
+  );
+
   app.get('/health', (_req, res) => ok(res, { status: 'ok' }));
+
+  // ----- SEP-10 reviewer authentication -----
+  // Rate limited ahead of any work: minting and verification are both cheap to
+  // ask for and expensive to serve at volume.
+  app.get(
+    '/auth/challenge',
+    authLimit,
+    wrap(async (req, res) => {
+      const parsed = challengeSchema.safeParse(req.query);
+      if (!parsed.success) return fail(res, 400, parsed.error.issues[0]?.message ?? 'invalid');
+      const challenge = deps.sep10.buildChallenge(parsed.data.address);
+      ok(res, challenge);
+    }),
+  );
+
+  app.post(
+    '/auth/verify',
+    authLimit,
+    wrap(async (req, res) => {
+      const parsed = verifySchema.safeParse(req.body);
+      if (!parsed.success) return fail(res, 400, parsed.error.issues[0]?.message ?? 'invalid');
+      try {
+        const reviewer = await deps.sep10.verifyChallenge(parsed.data.signedXdr);
+        // The token is the credential itself: it is returned once and never
+        // logged, echoed, or audited.
+        ok(res, { token: deps.tokens.issue(reviewer) });
+      } catch {
+        // A failed proof is an unauthenticated caller, and the reason is not
+        // theirs to learn — it would tell a forger which half landed.
+        fail(res, 401, 'challenge verification failed');
+      }
+    }),
+  );
 
   // ----- monitored accounts -----
   app.get(
