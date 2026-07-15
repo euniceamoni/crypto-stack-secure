@@ -65,6 +65,22 @@ high confidence, the gate auto-freezes) → the contract's `flag_and_freeze` run
 events → a frozen account is released only by a multi-sig `unfreeze` from its configured
 approvers.
 
+### Freeze scope: binding vs advisory (read this before trusting a freeze)
+
+A Guardian freeze is recorded on-chain unconditionally, but whether it actually *halts an
+asset* depends on the asset. A freeze is **binding** only when Guardian can sign as that
+asset's **issuer** and the issuer has `AUTH_REVOCABLE` set — only then can Guardian clear
+the `AUTHORIZED` flag on the holder's trustline and stop transfers. Every other case is
+**advisory**: the freeze is on the audit trail, but the funds can still move.
+
+In practice most freezes are advisory. Guardian will never hold a third party's issuing key
+(e.g. Circle's USDC), and native XLM has no issuer at all, so it can never be revoked by
+anyone. Guardian can only truly bind assets it issues itself (via `ISSUER_SECRET_KEYS`),
+against an `AUTH_REVOCABLE` issuer. This scope is derived from the chain on every freeze,
+never inferred from config: see `backend/src/enforcement/assetEnforcer.ts`. The freeze
+result carries a `fullyBinding` flag (`FreezeOutcome`), and the dashboard's freeze report
+surfaces per-asset scope, so an advisory freeze can never silently present as a binding one.
+
 ## Repository layout
 
 ```
@@ -92,6 +108,14 @@ broken rule is skipped rather than crashing ingestion.
 | **Velocity** | > 10 transactions in a 5-minute rolling window | 25–40 |
 | **Structuring** | ≥ 3 transactions within 10% below the policy limit in 1 hour | 40 |
 | **New counterparty** | First-ever transaction with this counterparty | 15 |
+
+**Structuring depends on a mirrored policy.** The rule returns nothing when the account has
+no `maxTxAmount` ceiling to sit under, so it fires only once an on-chain policy has been set
+*and* mirrored into `policy_state`. Until this session that mirror was broken — `policy_set`
+events wrote only a timestamp and never the policy, so the ceiling stayed NULL and the rule
+could never fire in production. It is fixed (the listener now mirrors the real policy), but
+the dependency remains: an account with no on-chain policy has structuring detection
+disabled by design (`OnboardingState`).
 
 **Tiers:** `low` < 40 → audit only · `medium` 40–69 → flag + alert · `high` ≥ 70 → flag +
 alert (+ auto-freeze only if the account is `notify` **and** score ≥ 95).
