@@ -61,6 +61,8 @@ async function main(): Promise<void> {
   const denylist = new DenylistRepo(pool);
   const cursors = new CursorRepo(pool);
   const policyState = new PolicyStateRepo(pool);
+  const reviewers = new ReviewersRepo(pool);
+  const assets = new AssetsRepo(pool);
 
   const contract = new GuardianContractClient({
     rpcUrl: config.SOROBAN_RPC_URL,
@@ -92,9 +94,31 @@ async function main(): Promise<void> {
     audit,
     cursors,
     client: new GuardianRpcClient(config.SOROBAN_RPC_URL, config.GUARDIAN_CONTRACT_ID),
+    // Adapted rather than passed directly: the client also exposes an untyped
+    // getPolicy() returning raw stroops, and the mirror must only ever receive
+    // the display-decimal form. Naming the conversion here keeps the wrong
+    // method from being wired in by autocomplete.
+    policySource: { getPolicy: (account) => contract.getTypedPolicy(account) },
   });
 
   const review = new ReviewService({ flags, audit, contract });
+
+  const assetEnforcer = new AssetEnforcer({
+    network: new HorizonNetwork(config.HORIZON_URL),
+    keys: buildIssuerKeys(config.ISSUER_SECRET_KEYS),
+    networkPassphrase: config.NETWORK_PASSPHRASE,
+  });
+
+  const sep10 = new Sep10Service({
+    serverKeypair: Keypair.fromSecret(config.SEP10_SERVER_SECRET),
+    networkPassphrase: config.NETWORK_PASSPHRASE,
+    homeDomain: config.SEP10_HOME_DOMAIN,
+    webAuthDomain: config.SEP10_WEB_AUTH_DOMAIN ?? config.SEP10_HOME_DOMAIN,
+    // In-memory: replay protection does not survive a restart and does not
+    // span replicas. Single-process only until this is DB-backed.
+    nonceStore: new InMemoryNonceStore(),
+  });
+
   const app = buildServer(
     {
       accounts,
@@ -105,8 +129,22 @@ async function main(): Promise<void> {
       policyState,
       review,
       contract,
+      reviewers,
+      assets,
+      assetEnforcer,
+      sep10,
+      tokens: new HmacSessionTokens(config.SESSION_SIGNING_SECRET),
     },
-    { corsOrigin: config.DASHBOARD_ORIGIN },
+    {
+      corsOrigin: config.DASHBOARD_ORIGIN,
+      // set_policy calls caller.require_auth(), and the enforcement key is the
+      // only signature this service can produce — so it is the only caller it
+      // can present. Undefined when no key is configured, which makes the
+      // policy endpoint report 503 rather than fail obscurely at submit time.
+      enforcementAddress: config.ENFORCEMENT_SECRET_KEY
+        ? Keypair.fromSecret(config.ENFORCEMENT_SECRET_KEY).publicKey()
+        : undefined,
+    },
   );
 
   const server = app.listen(config.PORT, () => {
