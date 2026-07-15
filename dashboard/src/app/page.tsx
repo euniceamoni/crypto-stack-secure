@@ -5,11 +5,10 @@ import { AccountsFeed } from '@/components/AccountsFeed';
 import { AccountDetail } from '@/components/AccountDetail';
 import { ReviewQueue } from '@/components/ReviewQueue';
 import { AuditLog } from '@/components/AuditLog';
-import { WalletConnect } from '@/components/WalletConnect';
+import { SignIn } from '@/components/SignIn';
 
 export default function Dashboard() {
   const [selected, setSelected] = useState<string | null>(null);
-  const [reviewer, setReviewer] = useState('console-operator');
 
   return (
     <div className="mx-auto min-h-screen max-w-[100rem] px-4 py-6 sm:px-8">
@@ -33,7 +32,13 @@ export default function Dashboard() {
             <span className="live-dot h-2 w-2 rounded-full bg-safe" />
             <span className="mono text-xs text-text-mid">live</span>
           </div>
-          <WalletConnect onConnect={(addr) => setReviewer(addr)} />
+          {/*
+            Replaces WalletConnect, which only ever set a display string. The
+            reviewer identity is no longer chosen by this component at all — it
+            is proven by SEP-10 and carried by the session token, so there is
+            nothing here for a caller to spoof.
+          */}
+          <SignIn />
         </div>
       </header>
 
@@ -44,15 +49,22 @@ export default function Dashboard() {
         </div>
 
         <div className="space-y-4 lg:col-span-8">
-          <ReviewQueue reviewer={reviewer} />
+          <ReviewQueue />
           <div className="h-[28rem]">
             <AuditLog />
           </div>
         </div>
       </main>
 
+      {/*
+        Reworded deliberately. "every freeze requires human approval" was never
+        true — a notify-level account auto-freezes at score >=95 with no human
+        in the loop — and a freeze only halts assets Guardian can revoke
+        authorization for, which is a minority of them. A footer that overstates
+        the guarantees is the same class of error as a UI that hides them.
+      */}
       <footer className="mono mt-10 border-t border-line pt-4 text-center text-[0.625rem] uppercase tracking-widest text-text-lo">
-        no silent enforcement · every freeze requires human approval · full on-chain audit trail
+        no silent enforcement · reviewer identity proven, never asserted · full on-chain audit trail
       </footer>
     </div>
   );
