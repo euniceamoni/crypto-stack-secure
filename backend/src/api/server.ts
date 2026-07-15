@@ -179,6 +179,38 @@ function wrap(handler: (req: Request, res: Response) => Promise<void>) {
   };
 }
 
+/**
+ * Bind a recorded freeze to the assets the account actually holds.
+ *
+ * The contract freeze has already landed and cannot be undone, so a failure
+ * here must not become a 500 that loses the outcome: the honest report is a
+ * freeze that binds nothing. `fullyBinding: false` is exactly that statement.
+ */
+async function enforceAssets(
+  deps: ApiDeps,
+  account: string,
+  contractTxHash: string,
+  actor: string,
+): Promise<FreezeOutcome> {
+  try {
+    const assets = await deps.assets.listForAccount(account);
+    const outcome = await deps.assetEnforcer.enforceFreeze(account, assets, contractTxHash);
+    if (!outcome.fullyBinding) {
+      await deps.audit.record(actor, 'freeze_not_fully_binding', account, {
+        contractTxHash,
+        assetResults: outcome.assetResults,
+      });
+    }
+    return outcome;
+  } catch (error: unknown) {
+    await deps.audit.record(actor, 'asset_enforcement_failed', account, {
+      contractTxHash,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return { contractTxHash, assetResults: [], fullyBinding: false };
+  }
+}
+
 export function buildServer(deps: ApiDeps, options: ApiOptions = {}): express.Express {
   const app = express();
 
