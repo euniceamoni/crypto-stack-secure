@@ -6,8 +6,16 @@ import type { FlagsRepo } from '../db/repositories/flags.js';
 import type { AuditRepo } from '../db/repositories/audit.js';
 import type { DenylistRepo } from '../db/repositories/denylist.js';
 import type { PolicyStateRepo } from '../db/repositories/policyState.js';
+import type { ReviewersRepo } from '../db/repositories/reviewers.js';
+import type { AssetsRepo } from '../db/repositories/assets.js';
 import type { ReviewService } from '../enforcement/reviewService.js';
 import type { GuardianContractClient } from '../enforcement/guardianContract.js';
+import type { AssetEnforcer } from '../enforcement/assetEnforcer.js';
+import type { Sep10Service } from '../auth/sep10.js';
+import type { SessionTokens } from '../auth/token.js';
+import { requireReviewer, provenReviewer } from '../auth/middleware.js';
+import { rateLimit } from '../auth/rateLimit.js';
+import type { FreezeOutcome } from '../types.js';
 
 export interface ApiDeps {
   accounts: AccountsRepo;
@@ -18,24 +26,132 @@ export interface ApiDeps {
   policyState: PolicyStateRepo;
   review: ReviewService;
   contract: GuardianContractClient;
+  /** The reviewer allowlist: the 403 gate, distinct from proving identity. */
+  reviewers: ReviewersRepo;
+  /** Which assets a freeze must bind for the account it targets. */
+  assets: AssetsRepo;
+  /** Turns a recorded freeze into an actual halt, and reports when it cannot. */
+  assetEnforcer: AssetEnforcer;
+  sep10: Sep10Service;
+  tokens: SessionTokens;
+}
+
+export interface RateLimitWindow {
+  limit: number;
+  windowMs: number;
 }
 
 export interface ApiOptions {
   /** Exact dashboard origin allowed to call the API from a browser. */
   corsOrigin?: string | undefined;
+  /**
+   * Public address of the enforcement (contract admin) key.
+   *
+   * `set_policy` calls `caller.require_auth()`, and the only signature this
+   * service can produce is the enforcement key's — so the admin is the only
+   * caller it can ever present. Omitted (no key configured) means policy writes
+   * are impossible, and the endpoint says so with a 503 rather than building a
+   * transaction that cannot be signed.
+   */
+  enforcementAddress?: string | undefined;
+  authRateLimit?: RateLimitWindow | undefined;
+  enforcementRateLimit?: RateLimitWindow | undefined;
 }
 
 const STELLAR_ADDRESS = /^G[A-Z2-7]{55}$/;
+
+/** Display decimal with at most stroop precision. See GuardianPolicy's units note. */
+const DISPLAY_DECIMAL = /^\d+(?:\.\d{1,7})?$/;
+
+/** Mirrors MAX_APPROVERS / MAX_ALLOWED_COUNTERPARTIES in contracts/guardian/src/types.rs. */
+const MAX_APPROVERS = 20;
+const MAX_ALLOWED_COUNTERPARTIES = 100;
+
+/** Challenge minting and verification are cheap to attempt and worth flooding. */
+const DEFAULT_AUTH_RATE_LIMIT: RateLimitWindow = { limit: 10, windowMs: 60_000 };
+/** A leaked session token must not be able to hammer the freeze path. */
+const DEFAULT_ENFORCEMENT_RATE_LIMIT: RateLimitWindow = { limit: 30, windowMs: 60_000 };
 
 const addAccountSchema = z.object({
   address: z.string().regex(STELLAR_ADDRESS, 'must be a Stellar account address'),
   label: z.string().max(200).nullish(),
 });
 
+/**
+ * Review actions carry a note and nothing else.
+ *
+ * There is deliberately no `reviewer` field: identity comes from
+ * `provenReviewer(req)` and may not be asserted by the caller. A field here
+ * would be a field a handler could read, and reading it is the bug.
+ */
 const reviewSchema = z.object({
+  note: z.string().max(2000).nullish(),
+});
+
+/**
+ * Fast-track review request from an account owner. Unauthenticated, so the
+ * name it carries is self-asserted and is recorded as request *detail*, never
+ * as the audit actor. See the endpoint for why.
+ */
+const reviewRequestSchema = z.object({
   reviewer: z.string().min(1).max(200),
   note: z.string().max(2000).nullish(),
 });
+
+const challengeSchema = z.object({
+  address: z.string().regex(STELLAR_ADDRESS, 'address must be a Stellar account address'),
+});
+
+const verifySchema = z.object({
+  signedXdr: z.string().min(1, 'signedXdr is required'),
+});
+
+/**
+ * A policy as the operator states it.
+ *
+ * UNITS: `maxTxAmount` is a DISPLAY DECIMAL string ('500.0000000'), not
+ * stroops. guardianContract.toStroops() multiplies by 1e7 on the way to the
+ * chain. Sending stroops here sets a ceiling ten million times too high, which
+ * silently disables structuring detection — so sub-stroop precision is rejected
+ * rather than truncated, and the boundary is crossed exactly once, downstream.
+ */
+const policySchema = z
+  .object({
+    maxTxAmount: z
+      .string()
+      .regex(DISPLAY_DECIMAL, 'maxTxAmount must be a decimal amount with at most 7 places (XLM, not stroops)')
+      // String test, not parseFloat: any nonzero digit means positive, with no
+      // float rounding anywhere near a money value.
+      .refine((value) => /[1-9]/.test(value), 'maxTxAmount must be greater than zero'),
+    allowlistMode: z.boolean(),
+    allowedCounterparties: z.array(z.string().regex(STELLAR_ADDRESS)).max(MAX_ALLOWED_COUNTERPARTIES),
+    approvers: z.array(z.string().regex(STELLAR_ADDRESS)).min(1).max(MAX_APPROVERS),
+    unfreezeThreshold: z.number().int().min(1),
+  })
+  // The contract rejects this as InvalidPolicy; catching it here keeps an
+  // un-unfreezable account from ever being proposed.
+  .refine((policy) => policy.unfreezeThreshold <= policy.approvers.length, {
+    message: 'unfreezeThreshold cannot exceed the number of approvers',
+    path: ['unfreezeThreshold'],
+  });
+
+const unfreezeSchema = z
+  .object({
+    approvals: z
+      .array(
+        z.object({
+          approver: z.string().regex(STELLAR_ADDRESS, 'approver must be a Stellar account address'),
+          signedXdr: z.string().min(1),
+        }),
+      )
+      // No approval can be synthesized by this service; an empty list is a
+      // caller error, not a request to unfreeze unilaterally.
+      .min(1, 'at least one approval is required'),
+  })
+  .refine(
+    (body) => new Set(body.approvals.map((a) => a.approver)).size === body.approvals.length,
+    { message: 'approvals must come from distinct approvers', path: ['approvals'] },
+  );
 
 const denylistSchema = z.object({
   address: z.string().regex(STELLAR_ADDRESS),
