@@ -292,35 +292,54 @@ export function buildServer(deps: ApiDeps, options: ApiOptions = {}): express.Ex
 
   app.post(
     '/accounts',
+    authenticated,
     wrap(async (req, res) => {
       const parsed = addAccountSchema.safeParse(req.body);
       if (!parsed.success) return fail(res, 400, parsed.error.issues[0]?.message ?? 'invalid');
       await deps.accounts.add(parsed.data.address, parsed.data.label ?? null);
-      await deps.audit.record('api', 'account_added', parsed.data.address, {});
+      await deps.audit.record(
+        provenReviewer(req).address,
+        'account_added',
+        parsed.data.address,
+        {},
+      );
       ok(res, await deps.accounts.get(parsed.data.address));
     }),
   );
 
+  // Gated: removing an account stops monitoring it. Disabling protection is a
+  // privileged act, even though it enforces nothing itself.
   app.delete(
     '/accounts/:address',
+    authenticated,
     wrap(async (req, res) => {
       const address = String(req.params.address);
       await deps.accounts.remove(address);
-      await deps.audit.record('api', 'account_removed', address, {});
+      await deps.audit.record(provenReviewer(req).address, 'account_removed', address, {});
       ok(res, { removed: address });
     }),
   );
 
   // Per-account automation level (Phase 6). 'manual' = human approves every
   // freeze; 'notify' = auto-freeze at very high confidence, always alerting.
+  //
+  // GATED, and this is load-bearing. While this was open, an unauthenticated
+  // caller could arm autonomous enforcement on any account — set 'notify' here,
+  // then poison the (also-open) denylist with a counterparty the victim
+  // transacts with. The denylist rule scores 100, clearing the >=95 auto-freeze
+  // bar, and Guardian's own admin key signs the freeze. No credentials at any
+  // step, and the audit trail reads as the system working correctly. Closing
+  // the direct approve endpoint did not close that path; this does.
   app.post(
     '/accounts/:address/automation',
+    enforcementLimit,
+    authenticated,
     wrap(async (req, res) => {
       const address = String(req.params.address);
       const parsed = automationSchema.safeParse(req.body);
       if (!parsed.success) return fail(res, 400, 'level must be manual or notify');
       await deps.accounts.setAutomationLevel(address, parsed.data.level);
-      await deps.audit.record('api', 'automation_level_set', address, {
+      await deps.audit.record(provenReviewer(req).address, 'automation_level_set', address, {
         level: parsed.data.level,
       });
       ok(res, await deps.accounts.get(address));
