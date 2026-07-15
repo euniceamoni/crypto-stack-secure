@@ -132,19 +132,38 @@ export const api = {
 
   accountPolicy: (address: string) => request<PolicyView>(`/accounts/${address}/policy`),
 
-  listFlags: (status: FlagStatus = 'pending') =>
-    request<Flag[]>(`/flags?status=${status}`),
-
-  approveFlag: (id: number, reviewer: string, note: string | null) =>
-    request<{ onChainTx: string }>(`/flags/${id}/approve`, {
+  /**
+   * Write an account's on-chain policy (onboarding). Requires a proven
+   * reviewer: without a policy the contract has nothing to enforce against.
+   *
+   * `policy.maxTxAmount` is a DISPLAY DECIMAL string, not stroops — the
+   * backend converts at the contract boundary. See GuardianPolicy in types.ts.
+   *
+   * Returns the freeze-key tx hash and the policy as stored — NOT a PolicyView.
+   * Re-read accountPolicy() if you need the refreshed mirror.
+   */
+  setPolicy: (address: string, policy: GuardianPolicy) =>
+    request<{ onChainTx: string; policy: GuardianPolicy }>(`/accounts/${address}/policy`, {
       method: 'POST',
-      body: JSON.stringify({ reviewer, note }),
+      authenticated: true,
+      body: JSON.stringify(policy),
     }),
 
-  dismissFlag: (id: number, reviewer: string, note: string | null) =>
-    request<Flag>(`/flags/${id}/dismiss`, {
+  /**
+   * Release a frozen account. Each approval must be a SorobanAuthorizationEntry
+   * the approver's own wallet signed for this exact invocation; the server
+   * validates and pays but cannot synthesize one, and neither can this client.
+   *
+   * NOT REACHABLE END-TO-END TODAY: no endpoint hands an approver the
+   * invocation preimage to sign, so no valid approval can currently be
+   * produced. This method is correct and wired; its inputs do not yet exist.
+   * See UnfreezePanel.tsx.
+   */
+  unfreeze: (address: string, approvals: UnfreezeApproval[]) =>
+    request<{ onChainTx: string }>(`/accounts/${address}/unfreeze`, {
       method: 'POST',
-      body: JSON.stringify({ reviewer, note }),
+      authenticated: true,
+      body: JSON.stringify({ approvals }),
     }),
 
   setAutomation: (address: string, level: 'manual' | 'notify') =>
@@ -159,11 +178,56 @@ export const api = {
       body: JSON.stringify({ reviewer, note }),
     }),
 
+  // ----- review queue -----
+
+  listFlags: (status: FlagStatus = 'pending') => request<Flag[]>(`/flags?status=${status}`),
+
+  /**
+   * Approve a flag, freezing the account on-chain.
+   *
+   * There is no `reviewer` argument by design. The server takes the reviewer's
+   * identity from the SEP-10-proven bearer token and strips any
+   * caller-supplied `reviewer` from the body before the handler runs. Sending
+   * one would be ignored; accepting one here would imply the caller still
+   * chooses who the audit log blames, which was the exact forgery this
+   * replaced.
+   *
+   * Returns the resolved flag, the contract tx hash, and `outcome` — the
+   * FreezeOutcome describing what the freeze actually bound. Consult
+   * `outcome.fullyBinding` before presenting this as a completed freeze: a
+   * contract call that succeeded still may have halted nothing.
+   */
+  approveFlag: (id: number, note: string | null) =>
+    // `outcome` carries whether the freeze actually bound the account's assets.
+    // Dropping it from this type would discard fullyBinding, leaving a freeze
+    // that halted nothing indistinguishable from one that halted everything —
+    // the precise failure the enforcement scope exists to make visible.
+    request<{ flag: Flag; onChainTx: string; outcome: FreezeOutcome }>(
+      `/flags/${id}/approve`,
+      {
+        method: 'POST',
+        authenticated: true,
+        body: JSON.stringify({ note }),
+      },
+    ),
+
+  /** Dismiss a flag. Reviewer identity comes from the token — see approveFlag. */
+  dismissFlag: (id: number, note: string | null) =>
+    request<Flag>(`/flags/${id}/dismiss`, {
+      method: 'POST',
+      authenticated: true,
+      body: JSON.stringify({ note }),
+    }),
+
+  // ----- denylist -----
+
   addDenylist: (address: string, reason: string) =>
     request<{ address: string; reason: string }>('/denylist', {
       method: 'POST',
       body: JSON.stringify({ address, reason }),
     }),
+
+  // ----- audit trail -----
 
   auditLog: (limit = 100) => request<AuditEntry[]>(`/audit?limit=${limit}`),
 };
