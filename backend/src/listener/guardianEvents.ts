@@ -1,6 +1,19 @@
 import type { AuditRepo } from '../db/repositories/audit.js';
 import type { CursorRepo } from '../db/repositories/cursor.js';
 import type { PolicyStateRepo } from '../db/repositories/policyState.js';
+import type { GuardianPolicy } from '../types.js';
+
+/**
+ * Reads an account's policy from the chain.
+ *
+ * Amounts must already be display decimals (see GuardianPolicy) — the contract
+ * stores stroops, and converting is the adapter's job, not the mirror's. A
+ * stroops value written straight into policy_state would overstate every
+ * ceiling by 1e7 and silently disable structuring detection.
+ */
+export interface PolicySource {
+  getPolicy(account: string): Promise<GuardianPolicy | null>;
+}
 
 export type GuardianEventType =
   | 'policy_set'
@@ -28,6 +41,12 @@ export interface GuardianEventsListenerDeps {
   audit: AuditRepo;
   cursors: CursorRepo;
   client: GuardianEventsClient;
+  /**
+   * Required, not optional, on purpose: an unwired policy source is exactly the
+   * bug this dependency exists to fix, and a required field turns that mistake
+   * into a compile error instead of a rule that silently never fires.
+   */
+  policySource: PolicySource;
 }
 
 const CURSOR_KEY = 'guardian-events';
@@ -67,7 +86,7 @@ export class GuardianEventsListener {
   private async apply(event: GuardianEvent): Promise<void> {
     switch (event.type) {
       case 'policy_set':
-        await this.deps.policyState.markSynced(event.account);
+        await this.syncPolicy(event.account);
         break;
       case 'account_flagged':
         await this.deps.policyState.setStatus(event.account, 'flagged');
@@ -83,6 +102,46 @@ export class GuardianEventsListener {
       eventId: event.id,
       ledger: event.ledger,
       data: event.data,
+    });
+  }
+
+  /**
+   * Fetch the policy the chain just told us was set, and mirror it.
+   *
+   * This previously called markSynced(), which wrote only synced_at and left
+   * every policy column NULL. Nothing else populated them, so max_tx_amount was
+   * NULL in production forever — and the structuring rule returns early on a
+   * null ceiling, meaning one of the five advertised heuristics could never
+   * fire. The mirror simultaneously claimed, via synced_at, to be current.
+   *
+   * A failed read is therefore NOT marked synced: asserting freshness for data
+   * we never fetched is what made the original bug invisible. We leave the
+   * mirror absent/stale, record why, and let the next policy_set retry. That
+   * keeps detection failing open — degraded, never silently wrong.
+   */
+  private async syncPolicy(account: string): Promise<void> {
+    let policy: GuardianPolicy | null;
+    try {
+      policy = await this.deps.policySource.getPolicy(account);
+    } catch (err) {
+      await this.recordSyncFailure(account, (err as Error).message);
+      return;
+    }
+
+    if (!policy) {
+      // The event says a policy was set but the chain read found none — an RPC
+      // lagging behind the event stream, or a node disagreeing. Either way we
+      // cannot mirror what we cannot read.
+      await this.recordSyncFailure(account, 'policy_set event but no policy on-chain');
+      return;
+    }
+
+    await this.deps.policyState.upsertPolicy(account, policy);
+  }
+
+  private async recordSyncFailure(account: string, reason: string): Promise<void> {
+    await this.deps.audit.record('guardian-contract', 'policy_sync_failed', account, {
+      reason,
     });
   }
 }
