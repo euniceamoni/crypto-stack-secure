@@ -88,12 +88,16 @@ export class PolicyStateRepo {
     );
   }
 
-  /** Touch synced_at (and ensure the row exists) after a policy_set event. */
-  async markSynced(account: string): Promise<void> {
-    await this.pool.query(
-      `INSERT INTO policy_state (account, synced_at) VALUES ($1, now())
-       ON CONFLICT (account) DO UPDATE SET synced_at = now()`,
-      [account],
-    );
-  }
 }
+
+// markSynced() was removed here rather than left unused.
+//
+// It set synced_at = now() without fetching anything, so a policy_set event
+// produced a row that asserted "this mirror reflects the chain" while every
+// policy column stayed NULL. max_tx_amount was therefore NULL in production
+// forever, and the structuring rule — which returns early on a null ceiling —
+// could never fire. The claim of freshness is what kept that invisible.
+//
+// Any future "just touch the timestamp" helper reintroduces the same class of
+// bug. synced_at means the policy columns beside it were read from the chain;
+// only upsertPolicy() can honestly write it.
